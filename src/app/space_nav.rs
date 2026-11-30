@@ -5,9 +5,10 @@
 //! buttons frame the model (F).
 
 use super::PainterApp;
-use crate::spacemouse::SpaceMouse;
+use crate::spacemouse::{ConnectError, SpaceMouse};
 use crate::viewport::OrbitCam;
 use eframe::egui;
+use std::sync::mpsc;
 
 /// Deflection ignored around rest, so a resting hand doesn't drift the view.
 const DEADZONE: f32 = 0.04;
@@ -28,12 +29,14 @@ pub(super) struct SpaceNav {
     pub scan: bool,
     /// The window had focus last frame.
     focused: bool,
+    /// The scan running on the HID thread.
+    scanning: Option<mpsc::Receiver<Result<SpaceMouse, ConnectError>>>,
 }
 
 impl Default for SpaceNav {
     fn default() -> Self {
         // Looks once at start.
-        Self { device: None, problem: None, scan: true, focused: false }
+        Self { device: None, problem: None, scan: true, focused: false, scanning: None }
     }
 }
 
@@ -54,14 +57,27 @@ impl PainterApp {
             self.space.problem = Some("The 3D mouse was disconnected.".into());
         }
         // A device plugged in later is found when the window gets focus back.
-        if self.space.device.is_none() && (std::mem::take(&mut self.space.scan) || regained) {
+        if self.space.device.is_none() && self.space.scanning.is_none() && (std::mem::take(&mut self.space.scan) || regained) {
             let wake = ctx.clone();
-            match SpaceMouse::connect(move || wake.request_repaint()) {
-                Ok(d) => {
-                    self.space.device = Some(d);
-                    self.space.problem = None;
+            self.space.scanning = Some(SpaceMouse::connect_in_background(move || wake.request_repaint()));
+        }
+        if let Some(rx) = &self.space.scanning {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.space.scanning = None;
+                    match result {
+                        Ok(d) => {
+                            self.space.device = Some(d);
+                            self.space.problem = None;
+                        }
+                        Err(e) => self.space.problem = Some(e.to_string()),
+                    }
                 }
-                Err(e) => self.space.problem = Some(e.to_string()),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.space.scanning = None;
+                    self.space.problem = Some("Couldn't look for a 3D mouse.".into());
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
             }
         }
         let Some(dev) = &self.space.device else { return };
