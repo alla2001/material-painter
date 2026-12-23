@@ -2283,6 +2283,17 @@ impl PainterApp {
             if i.key_pressed(Key::F3) {
                 self.layout = Layout::View2d;
             }
+            // What the layer stack highlights: the mask, or else the layer. Only where the
+            // stack is on screen; the graph editor deletes its nodes with the same key.
+            if i.key_pressed(Key::Delete) && self.workspace == Workspace::Paint && self.stroke.is_none() {
+                if let Some(layer) = self.engine.layers.get(self.selected) {
+                    match self.target {
+                        StrokeTarget::Mask if layer.mask.is_some() => self.pending.push(Action::RemoveMask),
+                        StrokeTarget::BakeFix(_) => {}
+                        _ => self.pending.push(Action::Delete),
+                    }
+                }
+            }
         });
     }
 
@@ -2831,7 +2842,7 @@ impl PainterApp {
             btn(ui, icons::FOLDER_PLUS, "Add folder (inside the selected folder)", Some(Action::AddFolder));
             btn(ui, icons::MASK, "Add black mask", no_mask.then_some(Action::AddMask { white: false }));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                btn(ui, icons::TRASH, "Delete layer", has.then_some(Action::Delete));
+                btn(ui, icons::TRASH, "Delete layer (Del; removes the mask when the mask is selected)", has.then_some(Action::Delete));
                 btn(ui, icons::COPY, "Duplicate layer", has.then_some(Action::Duplicate));
             });
         });
@@ -5848,6 +5859,7 @@ impl PainterApp {
                     ("Double-click (shelf)", "Add to the layer stack"),
                     ("Drag (shelf)", "Drop on a view or in the layer stack"),
                     ("Ctrl + wheel (shelf)", "Thumbnail size"),
+                    ("Delete (layers)", "Delete the selected layer, or its mask when the mask is selected"),
                     ("Drag (layers)", "Reorder; drop on a folder's middle to put it inside"),
                 ] {
                     ui.label(egui::RichText::new(k).strong());
