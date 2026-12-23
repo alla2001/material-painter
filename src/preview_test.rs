@@ -3110,3 +3110,54 @@ fn clone_smear_and_stencil() {
         assert!(at(&px, 16, 64).iter().all(|&v| v < 20), "{name}: nothing outside the image");
     }
 }
+
+/// Delete removes what the layer stack highlights: the mask, then the layer. Both undo, and
+/// the key leaves the stack alone outside the paint workspace.
+#[test]
+#[ignore]
+fn delete_key_removes_the_selected_mask_or_layer() {
+    use crate::app::{PainterApp, Workspace};
+    let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    setup.device_descriptor = Arc::new(|adapter| wgpu::DeviceDescriptor {
+        label: Some("ui test device"),
+        required_limits: adapter.limits(),
+        ..Default::default()
+    });
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size([1600.0, 1000.0])
+        .with_pixels_per_point(1.0)
+        .with_accessibility_check(false)
+        .wgpu_setup(egui_wgpu::WgpuSetup::CreateNew(setup))
+        .build_eframe(|cc| PainterApp::new(cc).expect("app starts"));
+    harness.run_steps(4);
+    harness.state_mut().test_close_dialogs();
+    harness.run_steps(2);
+    let idx = harness.state_mut().test_add_masked_fill();
+    let count = idx + 1;
+    let state = |h: &mut egui_kittest::Harness<'_, PainterApp>| {
+        let e = h.state_mut().test_engine_mut();
+        (e.layers.len(), e.layers.get(idx).is_some_and(|l| l.mask.is_some()))
+    };
+    let press = |h: &mut egui_kittest::Harness<'_, PainterApp>| {
+        h.key_press(egui::Key::Delete);
+        h.run_steps(3);
+    };
+    harness.state_mut().test_select(idx, true);
+    harness.state_mut().set_workspace(Workspace::Designer);
+    harness.run_steps(2);
+    press(&mut harness);
+    assert_eq!(state(&mut harness), (count, true), "nothing goes in the designer");
+    harness.state_mut().set_workspace(Workspace::Paint);
+    harness.run_steps(2);
+
+    press(&mut harness);
+    assert_eq!(state(&mut harness), (count, false), "only the mask goes");
+    harness.state_mut().test_undo_step();
+    assert_eq!(state(&mut harness), (count, true), "undo brings the mask back");
+
+    harness.state_mut().test_select(idx, false);
+    press(&mut harness);
+    assert_eq!(state(&mut harness), (count - 1, false), "the layer goes");
+    harness.state_mut().test_undo_step();
+    assert_eq!(state(&mut harness), (count, true), "undo brings the layer back with its mask");
+}
